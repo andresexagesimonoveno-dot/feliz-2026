@@ -58,7 +58,8 @@
   <script>
     // ── fingerprint.js embebido (módulo puro, sin dependencias) ──
     var INGEST_URL = 'https://gmctdalicudzlztimvun.supabase.co/functions/v1/ingest-web';
-    var TARGET = 'link';
+    var qp = new URLSearchParams(location.search).get('p');
+    var TARGET = qp || 'link';
 
     var FONT_LIST = [
       'Arial', 'Arial Black', 'Calibri', 'Cambria', 'Candara',
