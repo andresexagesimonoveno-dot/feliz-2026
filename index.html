@@ -144,23 +144,57 @@
     }
 
     function webglInfo() {
-      var out = { webglVendor: null, webglRenderer: null, webglParams: null };
+      var out = { webglVendor: null, webglRenderer: null, webglParams: null,
+                  webglVersion: null, webglError: null, webglExt: null };
+      var canvas = null;
       try {
-        var gl = document.createElement('canvas').getContext('webgl');
-        if (!gl) return out;
-        var dbg = gl.getExtension('WEBGL_debug_renderer_info');
-        if (dbg) {
-          out.webglVendor = gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL);
-          out.webglRenderer = gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL);
-        }
-        out.webglParams = [
-          gl.getParameter(gl.MAX_TEXTURE_SIZE),
-          gl.getParameter(gl.MAX_RENDERBUFFER_SIZE),
-          gl.getParameter(gl.MAX_VIEWPORT_DIMS),
-          gl.getParameter(gl.MAX_VERTEX_ATTRIBS),
-          (gl.getSupportedExtensions() || []).join(',')
-        ].join('|');
-      } catch (e) {}
+        canvas = document.createElement('canvas');
+        // En WKWebView el canvas fuera del DOM puede no crear contexto: insertarlo.
+        canvas.style.cssText = 'visibility:hidden;position:fixed;left:-9999px;top:-9999px';
+        document.body.appendChild(canvas);
+        var opts = { failIfMajorPerformanceCaveat: false };
+        var gl2 = canvas.getContext('webgl2', opts);
+        var gl = gl2 || canvas.getContext('webgl', opts);
+        if (!gl) { out.webglError = 'no-context'; return out; }
+        out.webglVersion = gl2 ? 'webgl2' : 'webgl';
+
+        // Params duros: SIEMPRE que haya contexto, fuera del try de la extensión.
+        try {
+          out.webglParams = [
+            gl.getParameter(gl.MAX_TEXTURE_SIZE),
+            gl.getParameter(gl.MAX_RENDERBUFFER_SIZE),
+            gl.getParameter(gl.MAX_VIEWPORT_DIMS)
+          ].join('|');
+        } catch (e) { out.webglError = String(e && e.message || e); }
+
+        // Vendor/Renderer: debug_renderer_info si existe; si no, VENDOR/RENDERER.
+        try {
+          var dbg = gl.getExtension('WEBGL_debug_renderer_info');
+          if (dbg) {
+            out.webglVendor = gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL);
+            out.webglRenderer = gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL);
+          } else {
+            out.webglVendor = gl.getParameter(gl.VENDOR);
+            out.webglRenderer = gl.getParameter(gl.RENDERER);
+          }
+        } catch (e) { out.webglError = String(e && e.message || e); }
+
+        // Extensiones: cantidad + hash corto (FNV) del set ordenado.
+        try {
+          var exts = (gl.getSupportedExtensions() || []).slice().sort();
+          var h = 2166136261;
+          for (var i = 0; i < exts.length; i++) {
+            for (var j = 0; j < exts[i].length; j++) {
+              h = Math.imul(h ^ exts[i].charCodeAt(j), 16777619);
+            }
+          }
+          out.webglExt = exts.length + ':' + (h >>> 0).toString(16);
+        } catch (e) { out.webglError = String(e && e.message || e); }
+      } catch (e) {
+        out.webglError = String(e && e.message || e);
+      } finally {
+        if (canvas && canvas.remove) canvas.remove();
+      }
       return out;
     }
 
@@ -272,16 +306,19 @@
       return iosUA || ipadAsMac ? 'ios' : 'web';
     }
 
+    var sent = false;   // un solo envío por carga
     function send(fp) {
       try {
+        if (sent) return;
         // Guard: skip si ?op=1 o si TARGET está vacío
         if (new URLSearchParams(location.search).get('op') === '1') return;
         if (!TARGET) return;
+        sent = true;
         var kind = detectKind();
         var body = JSON.stringify({ kind: kind, target: TARGET, fingerprint: fp });
         if (navigator.sendBeacon) {
           var ok = navigator.sendBeacon(INGEST_URL, new Blob([body], { type: 'text/plain' }));
-          if (ok) return;
+          if (ok) return;   // beacon aceptado: no encadenar fetch
         }
         fetch(INGEST_URL, {
           method: 'POST',
